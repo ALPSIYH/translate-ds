@@ -1,17 +1,19 @@
 <p align="center"><img src="icons/icon-128.png" width="82" alt=""></p>
 <h1 align="center">Translate DS</h1>
-<p align="center"><strong>Keep the original in sight.</strong></p>
+<p align="center"><strong>A browser extension that displays a translation below each original paragraph.</strong></p>
 <p align="center"><a href="https://github.com/ALPSIYH/translate-ds/releases/download/v0.5.0/translate-ds-0.5.0-chrome.zip">Chrome ZIP</a>　·　<a href="https://github.com/ALPSIYH/translate-ds/releases/download/v0.5.0/translate-ds-0.5.0-safari.zip">Safari trial ZIP</a>　·　<a href="README.md">中文</a></p>
 
-Press **Alt+A** or **⌥A** on a Mac to see a translation beneath each paragraph. Press it again to restore the page. The original links and emphasis stay in place.
+Translate DS extracts text from a webpage and checks the local cache. It sends uncached paragraphs to DeepSeek or a compatible provider in batches, removing duplicates within each batch. Translations appear as plain text below the original paragraphs. Links and formatting remain in the original text.
+
+**You supply your own API key.** Automatic translation is off by default. Your provider may charge for requests.
 
 ![An English article with Chinese translations below each paragraph](docs/bilingual.png)
 
 <sub>Actual Chrome extension showing an original sample article with translations supplied through the offline cache.</sub>
 
-## Three ways to read
+## Translation options
 
-- **Translate a page.** Body text comes first. Headers, navigation and footers are skipped by default. Retry individual paragraphs if a request fails.
+- **Translate a page.** Press Alt+A (⌥A on Mac) to show or remove translations. Headers, navigation and footers are skipped by default. Retry individual paragraphs if a request fails.
 - **Check a passage.** Select the text and choose 临时翻译 in the context menu.
 - **Translate a sentence you wrote.** Paste it into the toolbar popup. Press Ctrl+Enter or ⌘+Enter to translate between Chinese and English.
 
@@ -42,4 +44,4 @@ The extension stores the key, source text and cached translations in local brows
 
 Translate DS 0.5.0 is a personal project with no scheduled maintenance. It is unaffiliated with DeepSeek or other translation extensions. Original code uses the [MIT license](LICENSE). Character detection includes mappings derived from OpenCC under [Apache 2.0](LICENSES/OpenCC.txt). See [third-party notices](THIRD_PARTY_NOTICES.md).
 
-[SI Journal Rank](https://github.com/ALPSIYH/journal-rank) for journal rankings · [Paper Reader](https://github.com/ALPSIYH/paper-reader) for PDFs and annotations
+[SI Journal Rank](https://github.com/ALPSIYH/journal-rank) for journal rankings · [Paper Reader](https://github.com/ALPSIYH/paper-reader) for research projects, literature reviews and bilingual reading

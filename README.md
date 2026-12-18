@@ -1,15 +1,17 @@
 <p align="center"><img src="icons/icon-128.png" width="82" alt=""></p>
 <h1 align="center">Translate DS</h1>
-<p align="center"><strong>按一次 ⌥A，译文出现在原文下面。再按一次，回到原文。</strong></p>
+<p align="center"><strong>逐段翻译网页并在原文下方显示译文的浏览器扩展。</strong></p>
 <p align="center"><a href="https://github.com/ALPSIYH/translate-ds/releases/download/v0.5.0/translate-ds-0.5.0-chrome.zip">下载 Chrome 版</a>　·　<a href="https://github.com/ALPSIYH/translate-ds/releases/download/v0.5.0/translate-ds-0.5.0-safari.zip">下载 Safari 试用包</a>　·　<a href="README.en.md">English</a></p>
 
-用自己的 DeepSeek 密钥，直接在网页上读双语对照。只卡在一句话，就选中它，右键翻译。想读完整篇，按下快捷键，原来的链接还能点，斜体也还在。
+扩展提取网页正文，先查本地缓存，再把需要翻译的段落分批发送给 DeepSeek 或你选择的兼容服务。同一批里重复的段落只提交一次。译文以纯文本插在对应段落下方，原文中的链接和格式保留。
+
+**使用时需自备 API 密钥。** 自动翻译默认关闭，发给服务商的请求可能产生费用。
 
 ![网页里的英文标题、两段原文和紧随其后的中文译文，右下角可一键还原](docs/bilingual.png)
 
 <sub>Chrome 扩展实拍。文章和译文为原创演示内容，使用离线缓存展示排版。</sub>
 
-## 从一个词到一整页
+## 翻译方式
 
 | 操作 | 用法 |
 | --- | --- |
@@ -19,11 +21,9 @@
 | 调整译文 | 设置中选择简体中文、繁體中文、英语、日语或韩语，调整颜色和字号。 |
 | 局部失败 | 点「重试」补翻失败的段落。 |
 
-页面翻译处理顶层网页。代码块、普通输入框、部分隐藏元素及超过 6,000 字符的长段落会被跳过。默认跳过网站导航、页头和页脚。内嵌框架、浏览器内部页面和 PDF 阅读器不在支持范围。译文是纯文本，链接和格式保留在原文中。模型可能误译或漏译，重要内容请核对原文。
+页面翻译处理顶层网页。代码块、普通输入框、部分隐藏元素及超过 6,000 字符的长段落会被跳过。默认跳过网站导航、页头和页脚。内嵌框架、浏览器内部页面和 PDF 阅读器不在支持范围。模型可能误译或漏译，重要内容请核对原文。
 
 ## 安装
-
-需要自己的 DeepSeek 或兼容服务 API 密钥。插件直接访问你选择的服务，不经过项目服务器。
 
 **Chrome 116 及以上**　[下载 ZIP](https://github.com/ALPSIYH/translate-ds/releases/download/v0.5.0/translate-ds-0.5.0-chrome.zip) 并解压。在 `chrome://extensions` 打开开发者模式，点「加载已解压的扩展程序」，选择包含 `manifest.json` 的目录。
 
@@ -39,7 +39,7 @@
 
 - 扩展在获得浏览器访问权限的 HTTP 和 HTTPS 页面加载内容脚本，用于识别段落、响应快捷键和插入译文。首次启用时自动翻译关闭。建议只对需要翻译的网站授权。
 - 启动整页翻译后，未命中缓存的正文、后续动态加载的文字以及网页标题的前 200 个字符可能发送到所选服务。在弹窗开启「自动」会立即尝试翻译当前页，后续打开的获授权网页也会触发这个流程。请勿在邮箱、内部系统和含个人资料的页面启用自动翻译。
-- 划词与临时翻译把选中或手动输入的文字提交给服务。请求带有你的 API 密钥。服务商可能记录请求、按量计费。长页面、重试和自动翻译都可能增加用量。
+- 划词与临时翻译把选中或手动输入的文字提交给服务。请求带有你的 API 密钥，由扩展直接发给所选服务，不经过项目服务器。服务商可能记录请求、按量计费。长页面、重试和自动翻译都可能增加用量。
 - 浏览器扩展的本地存储保存设置、密钥及原文和译文缓存，未另行加密。可以在「设置 → 高级」清除缓存。要清除密钥，请留空并保存。清除缓存不会撤回已经发出的请求。
 
 <details>
@@ -84,4 +84,4 @@ Translate DS 0.5.0 是个人项目，与 DeepSeek 和其他翻译扩展没有隶
 
 ---
 
-**同系列**　[SI Journal Rank](https://github.com/ALPSIYH/journal-rank) 看期刊分区　·　[Paper Reader](https://github.com/ALPSIYH/paper-reader) 读论文、听双语稿、做批注
+**同系列**　[SI Journal Rank](https://github.com/ALPSIYH/journal-rank) 根据本地数据标注期刊分区　·　[Paper Reader](https://github.com/ALPSIYH/paper-reader) 整理文献、建立研究计划、翻译和阅读论文
