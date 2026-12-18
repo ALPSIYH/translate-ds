@@ -1,0 +1,11 @@
+{
+  "name": "translate-ds",
+  "version": "0.5.0",
+  "private": true,
+  "type": "module",
+  "description": "整页双语对照、选词翻译与临时翻译。使用自己的 DeepSeek 或兼容服务密钥。",
+  "scripts": {
+    "test": "node test/api-test.mjs && node test/settings-test.mjs && node test/background-test.mjs"
+  },
+  "license": "(MIT AND Apache-2.0)"
+}

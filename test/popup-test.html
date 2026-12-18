@@ -1,0 +1,291 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <title>popup.js tests</title>
+    <link rel="stylesheet" href="../ui.css" />
+    <link rel="stylesheet" href="../popup.css" />
+    <style>
+      #report-wrap {
+        width: 340px;
+        padding: 16px;
+        border-bottom: 1px solid #e2e8f0;
+        font: 12px/1.6 ui-monospace, Menlo, monospace;
+        background: #f6f8fb;
+      }
+      #report { margin: 0; padding-left: 16px; }
+      .ok { color: #0e9f6e; }
+      .bad { color: #b91c1c; }
+    </style>
+  </head>
+  <body>
+    <div id="report-wrap">
+      <p id="report-summary">running…</p>
+      <ol id="report"></ol>
+    </div>
+
+    <script type="module">
+      const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+      const waitFor = async (fn, timeout = 2000) => {
+        const started = Date.now();
+        while (Date.now() - started < timeout) {
+          const value = fn();
+          if (value) return value;
+          await sleep(20);
+        }
+        throw new Error('等待超时');
+      };
+
+      const results = [];
+      async function test(name, fn) {
+        try {
+          await fn();
+          results.push({ name, ok: true });
+        } catch (error) {
+          results.push({ name, ok: false, error: error.message });
+        }
+      }
+
+      // 1. 把 popup.html 的 body 搬进来（去掉脚本标签）
+      const html = await (await fetch('../popup.html')).text();
+      const doc = new DOMParser().parseFromString(html, 'text/html');
+      doc.querySelectorAll('script').forEach((node) => node.remove());
+      document.body.insertAdjacentHTML('beforeend', doc.body.innerHTML);
+
+      // 2. 假 chrome
+      const settings = {
+        apiKey: '',
+        baseUrl: 'https://api.deepseek.com',
+        model: 'deepseek-flash',
+        targetLang: 'zh-CN',
+        temperature: 1.3,
+        batchSegments: 8,
+        batchChars: 1800,
+        concurrency: 3,
+        accent: '#3f5efb',
+        fontSize: 0.95,
+        autoTranslate: false,
+      };
+      let pageState = { supported: true, active: false, running: false, total: 0, done: 0, failed: 0, error: null };
+      let quickMode = 'ok';
+      let openedOptions = 0;
+      let savedSettings = null;
+      let retryScenario = 'ok';
+      let retried = 0;
+
+      window.chrome = {
+        runtime: {
+          id: 'test-extension',
+          async sendMessage(message) {
+            if (message.type === 'itds:quick') {
+              await sleep(quickMode === 'slow' ? 120 : 5);
+              if (quickMode === 'error') {
+                return { error: { code: 'NO_KEY', message: '没有 Key' } };
+              }
+              return { translation: `译文:${message.text}`, target: 'zh-CN', cached: false };
+            }
+            return { ok: true };
+          },
+          async openOptionsPage() {
+            openedOptions += 1;
+          },
+          onMessage: { addListener() {} },
+        },
+        storage: {
+          local: {
+            async get() {
+              return { settings };
+            },
+            async set(values) {
+              savedSettings = values.settings;
+            },
+          },
+        },
+        tabs: {
+          async query() {
+            return [{ id: 1, url: 'https://example.com/post' }];
+          },
+          async sendMessage(_tabId, message) {
+            if (message.type === 'itds:ping') return { ok: true };
+            if (message.type === 'itds:get-state') return { ...pageState };
+            if (message.type === 'itds:translate') {
+              pageState = { supported: true, active: true, running: true, total: 5, done: 1, failed: 0, error: null };
+              setTimeout(() => {
+                pageState =
+                  retryScenario === 'partial'
+                    ? { supported: true, active: true, running: false, total: 5, done: 5, failed: 1, error: null }
+                    : { ...pageState, running: false, done: 5 };
+              }, 80);
+              return { ...pageState };
+            }
+            if (message.type === 'itds:retry') {
+              retried += 1;
+              pageState = { supported: true, active: true, running: true, total: 1, done: 0, failed: 0, error: null };
+              setTimeout(() => {
+                pageState = { supported: true, active: true, running: false, total: 1, done: 1, failed: 0, error: null };
+              }, 60);
+              return { ...pageState };
+            }
+            if (message.type === 'itds:restore') {
+              pageState = { supported: true, active: false, running: false, total: 0, done: 0, failed: 0, error: null };
+              return { ...pageState };
+            }
+            return {};
+          },
+        },
+        scripting: {
+          async insertCSS() {},
+          async executeScript() {},
+        },
+      };
+
+      // 3. 启动 popup.js（它会自动 init）
+      try {
+        await import('../popup.js');
+      } catch (error) {
+        results.push({ name: 'popup.js 加载', ok: false, error: error.message });
+      }
+
+      const $ = (id) => document.getElementById(id);
+
+      await test('初始化：显示页面状态、语言与缺 Key 提示', async () => {
+        await waitFor(() => $('page-status').textContent.includes('example.com'));
+        if ($('toggle-label').textContent !== '翻译此页') throw new Error($('toggle-label').textContent);
+        if ($('target-chip').textContent !== '简体中文') throw new Error($('target-chip').textContent);
+        if ($('model-label').textContent !== 'deepseek-flash') throw new Error($('model-label').textContent);
+        if ($('notice').hidden) throw new Error('缺少 API Key 时未显示提示');
+        if ($('notice-action').hidden) throw new Error('提示里没有去设置按钮');
+      });
+
+      await test('点击翻译：先显示进度，再显示还原', async () => {
+        $('toggle-page').click();
+        await waitFor(() => $('toggle-label').textContent === '停止并还原');
+        if ($('progress').hidden) throw new Error('进度条未显示');
+        await waitFor(() => $('toggle-label').textContent === '还原原文', 3000);
+        if (!$('page-status').textContent.includes('已翻译')) throw new Error($('page-status').textContent);
+      });
+
+      await test('还原：回到翻译此页', async () => {
+        $('toggle-page').click();
+        await waitFor(() => $('toggle-label').textContent === '翻译此页');
+        if (!$('page-status').textContent.includes('未翻译')) throw new Error($('page-status').textContent);
+      });
+
+      await test('翻译失败后仍可还原，并显示错误原因', async () => {
+        $('toggle-page').click();
+        await waitFor(() => $('toggle-label').textContent === '停止并还原');
+        pageState = {
+          supported: true,
+          active: true,
+          running: false,
+          total: 5,
+          done: 3,
+          failed: 2,
+          error: '2 段没翻出来',
+        };
+        await waitFor(() => $('toggle-label').textContent === '还原原文', 3000);
+        if ($('toggle-page').disabled) throw new Error('错误态下按钮被禁用');
+        if (!$('page-status').textContent.includes('2 段没翻出来')) {
+          throw new Error($('page-status').textContent);
+        }
+        $('toggle-page').click();
+        await waitFor(() => $('toggle-label').textContent === '翻译此页');
+      });
+
+      await test('部分失败：显示重试按钮并发送 itds:retry', async () => {
+        retryScenario = 'partial';
+        $('toggle-page').click();
+        await waitFor(() => !$('retry-page').hidden, 3000);
+        if (!$('page-status').textContent.includes('1 段失败')) throw new Error($('page-status').textContent);
+        if ($('toggle-label').textContent !== '还原原文') throw new Error($('toggle-label').textContent);
+        if ($('retry-page').textContent !== '重试 1 段失败译文') throw new Error($('retry-page').textContent);
+
+        retryScenario = 'ok';
+        $('retry-page').click();
+        await waitFor(() => retried === 1);
+        await waitFor(() => $('toggle-label').textContent === '还原原文', 3000);
+        if (!$('retry-page').hidden) throw new Error('重试完成后按钮应隐藏');
+
+        $('toggle-page').click();
+        await waitFor(() => $('toggle-label').textContent === '翻译此页');
+      });
+
+      await test('临时翻译：方向提示与结果渲染', async () => {
+        const input = $('quick-input');
+        input.value = 'Hello world';
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+        if ($('quick-dir').textContent !== '→ 中文') throw new Error($('quick-dir').textContent);
+
+        $('quick-run').click();
+        await waitFor(() => $('quick-result').textContent.includes('译文:Hello world'));
+        if ($('quick-copy').disabled) throw new Error('复制按钮未启用');
+
+        input.value = '你好';
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+        if ($('quick-dir').textContent !== '中 → 英') throw new Error($('quick-dir').textContent);
+      });
+
+      await test('临时翻译失败：显示错误但不清空输入', async () => {
+        quickMode = 'error';
+        $('quick-run').click();
+        await waitFor(() => document.querySelector('.result-error'));
+        if (!document.querySelector('.result-error').textContent.includes('没有 Key')) {
+          throw new Error('错误文案不对');
+        }
+        if ($('quick-input').value !== '你好') throw new Error('输入被清空');
+      });
+
+      await test('清空会作废在途请求，旧译文不回填', async () => {
+        quickMode = 'slow';
+        $('quick-clear').click();
+        const input = $('quick-input');
+        input.value = 'Slow request';
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+
+        $('quick-run').click();
+        await waitFor(() => $('quick-run').textContent === '翻译中…');
+        $('quick-clear').click();
+        await sleep(250);
+
+        if ($('quick-result').textContent.includes('译文:')) throw new Error('旧译文被回填');
+        if (!$('quick-result').textContent.includes('译文会显示在这里')) {
+          throw new Error($('quick-result').textContent);
+        }
+        if (!$('quick-copy').disabled) throw new Error('复制按钮未禁用');
+        if ($('quick-run').textContent !== '翻译') throw new Error($('quick-run').textContent);
+        quickMode = 'ok';
+      });
+
+      await test('自动翻译开关会保存设置并翻译当前页', async () => {
+        const toggle = $('auto-toggle');
+        if (toggle.checked) throw new Error('初始应为关闭');
+        toggle.checked = true;
+        toggle.dispatchEvent(new Event('change', { bubbles: true }));
+        await waitFor(() => savedSettings?.autoTranslate === true);
+        await waitFor(() =>
+          ['停止并还原', '还原原文'].includes($('toggle-label').textContent),
+        );
+
+        toggle.checked = false;
+        toggle.dispatchEvent(new Event('change', { bubbles: true }));
+        await waitFor(() => savedSettings?.autoTranslate === false);
+      });
+
+      await test('打开设置按钮可用', async () => {
+        $('open-options').click();
+        if (openedOptions !== 1) throw new Error(`openOptionsPage 调用 ${openedOptions} 次`);
+      });
+
+      const passed = results.filter((r) => r.ok).length;
+      const list = $('report');
+      for (const result of results) {
+        const item = document.createElement('li');
+        item.className = result.ok ? 'ok' : 'bad';
+        item.textContent = `${result.ok ? 'PASS' : 'FAIL'}  ${result.name}${result.ok ? '' : ` — ${result.error}`}`;
+        list.appendChild(item);
+      }
+      $('report-summary').textContent = `${passed}/${results.length} passed`;
+      document.title = `${passed === results.length ? 'PASS' : 'FAIL'} ${passed}/${results.length}`;
+    </script>
+  </body>
+</html>

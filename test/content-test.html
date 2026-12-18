@@ -1,0 +1,369 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <title>content.js tests</title>
+    <link rel="stylesheet" href="../content.css" />
+    <style>
+      body {
+        margin: 0;
+        padding: 24px;
+        font: 15px/1.7 -apple-system, "PingFang SC", sans-serif;
+        color: #0f172a;
+        background: #ffffff;
+      }
+      h1 { margin: 0 0 4px; font-size: 20px; }
+      #summary { margin: 0 0 16px; color: #5f6f85; font-size: 13px; }
+      #log { padding-left: 20px; margin: 0 0 24px; }
+      #log li { margin: 3px 0; font: 12px/1.6 ui-monospace, Menlo, monospace; }
+      .ok { color: #0e9f6e; }
+      .bad { color: #b91c1c; }
+      .fixture { max-width: 620px; border-top: 1px solid #e2e8f0; padding-top: 20px; }
+    </style>
+  </head>
+  <body>
+    <h1>content.js tests</h1>
+    <p id="summary">running…</p>
+    <ol id="log"></ol>
+
+    <div class="fixture" id="fixture">
+      <p>Reading on a screen is not the same as reading on paper.</p>
+      <p>Studies of reading behaviour keep finding the same pattern.</p>
+      <p>The real cost of a busy page is the attention it requires.</p>
+      <p>A good reading environment removes decisions instead of adding words.</p>
+      <p>None of this requires a new reading app.</p>
+    </div>
+
+    <script src="../lib/segment.js"></script>
+    <script>
+      // ---- 假的 chrome 运行时：模拟 background ----
+      (function () {
+        let mode = 'ok';
+        const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+        window.__testMode = (value) => {
+          mode = value;
+        };
+        window.__sent = [];
+
+        window.chrome = {
+          runtime: {
+            id: 'test-extension',
+            sendMessage: async (message) => {
+              window.__sent.push(message);
+              if (message.type === 'itds:content-settings') {
+                return {
+                  targetLang: 'zh-CN',
+                  accent: '#3f5efb',
+                  fontSize: 0.95,
+                  batchSegments: 2,
+                  batchChars: 500,
+                  concurrency: 2,
+                  autoTranslate: false,
+                };
+              }
+              if (message.type === 'itds:translate-batch') {
+                if (mode === 'nokey') {
+                  return { error: { code: 'NO_KEY', message: '没有 Key，请去设置' } };
+                }
+                await sleep(mode === 'slow' ? 120 : 5);
+                if (mode === 'partial' && message.segments.length > 1) {
+                  return { error: { code: 'PARSE', message: '批解析失败' } };
+                }
+                const translations = {};
+                for (const segment of message.segments) {
+                  if (mode === 'drop-one' && segment.text.startsWith('Studies')) continue;
+                  translations[segment.id] = `译:${segment.text}`;
+                }
+                return { translations };
+              }
+              if (message.type === 'itds:quick') {
+                await sleep(5);
+                return { translation: `快译:${message.text}`, target: 'zh-CN' };
+              }
+              if (message.type === 'itds:page-state') return { ok: true };
+              return null;
+            },
+            onMessage: {
+              addListener(fn) {
+                window.__contentListener = fn;
+              },
+            },
+          },
+        };
+      })();
+    </script>
+
+    <script src="../content.js"></script>
+
+    <script>
+      (function () {
+        const results = [];
+        const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+        function assert(condition, message) {
+          if (!condition) throw new Error(message);
+        }
+        function equal(actual, expected, message) {
+          if (actual !== expected) {
+            throw new Error(`${message}：${JSON.stringify(actual)} !== ${JSON.stringify(expected)}`);
+          }
+        }
+        async function waitFor(fn, timeout = 1500) {
+          const started = Date.now();
+          while (Date.now() - started < timeout) {
+            const value = fn();
+            if (value) return value;
+            await sleep(20);
+          }
+          throw new Error('等待超时');
+        }
+        async function test(name, fn) {
+          try {
+            await fn();
+            results.push({ name, ok: true });
+          } catch (error) {
+            results.push({ name, ok: false, error: error.message });
+          }
+        }
+
+        function send(message) {
+          return new Promise((resolve) => {
+            const result = window.__contentListener(message, {}, resolve);
+            if (result !== true) resolve(undefined);
+          });
+        }
+
+        async function waitForState(predicate, timeout = 3000) {
+          const started = Date.now();
+          while (Date.now() - started < timeout) {
+            const state = await send({ type: 'itds:get-state' });
+            if (predicate(state)) return state;
+            await sleep(25);
+          }
+          throw new Error('等待状态超时');
+        }
+
+        const translationCount = () => document.querySelectorAll('.itds-translation').length;
+        const batchCount = () =>
+          window.__sent.filter((message) => message.type === 'itds:translate-batch').length;
+        const pill = () => document.getElementById('itds-pill');
+
+        (async function run() {
+          await sleep(60); // 等 content 初始化完成
+
+          await test('整页翻译：插入译文、更新状态与进度', async () => {
+            const started = await send({ type: 'itds:translate' });
+            assert(started.running, '启动后 running 应为 true');
+            const state = await waitForState((s) => !s.running && s.total > 0);
+            assert(state.total >= 5, `总段数 ${state.total}`);
+            equal(state.failed, 0, '失败数');
+            equal(
+              document.querySelectorAll('#fixture .itds-translation').length,
+              5,
+              '正文译文数',
+            );
+
+            const first = document.querySelector('#fixture p .itds-translation');
+            assert(first, '找不到第一段译文');
+            assert(first.textContent.startsWith('译:'), '译文内容不对');
+
+            const batches = window.__sent.filter((m) => m.type === 'itds:translate-batch');
+            assert(batches.length >= 3, `批量请求次数 ${batches.length}`);
+            assert(batches[0].segments.length <= 2, '每批段数没有遵守设置');
+
+            assert(pill(), '进度胶囊未创建');
+            assert(pill().textContent.includes('已翻译'), `胶囊文案：${pill().textContent}`);
+          });
+
+          await test('还原：清掉译文与完成标记', async () => {
+            const state = await send({ type: 'itds:restore' });
+            assert(!state.active, 'active 未重置');
+            equal(translationCount(), 0, '仍有译文残留');
+            equal(document.querySelectorAll('[data-itds-done]').length, 0, '仍有完成标记');
+            assert(pill().hidden, '胶囊未隐藏');
+          });
+
+          await test('翻译中途还原：旧批次不会回填', async () => {
+            window.__testMode('slow');
+            const before = batchCount();
+            await send({ type: 'itds:translate' });
+            // 必须等至少一个批次真的在途，否则这条用例测不到竞态。
+            await waitFor(() => batchCount() > before, 2000);
+            await send({ type: 'itds:restore' });
+            await sleep(320);
+            equal(translationCount(), 0, '旧批次回填了译文');
+            const state = await send({ type: 'itds:get-state' });
+            assert(!state.active && !state.running, '还原后状态未清空');
+            window.__testMode('ok');
+          });
+
+          await test('划词临时翻译：卡片出现并可关闭', async () => {
+            await send({ type: 'itds:selection', text: 'Hello world' });
+            const card = await waitFor(() => document.getElementById('itds-card'));
+            assert(card, '卡片未创建');
+            const text = await waitFor(() => card.querySelector('.itds-card-text'));
+            equal(text.textContent, '快译:Hello world', '卡片译文');
+            assert(card.querySelector('.itds-card-source').textContent === 'Hello world', '原文显示');
+
+            document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+            await sleep(20);
+            assert(!document.getElementById('itds-card'), 'Esc 未关闭卡片');
+          });
+
+          await test('整批解析失败时逐段重试，长摘要不被拖累', async () => {
+            window.__testMode('partial');
+            await send({ type: 'itds:translate' });
+            const state = await waitForState((s) => !s.running && s.total > 0);
+            equal(state.failed, 0, '逐段重试后不应有失败');
+            equal(
+              document.querySelectorAll('#fixture .itds-translation').length,
+              5,
+              '正文 5 段都应翻出来',
+            );
+            await send({ type: 'itds:restore' });
+            window.__testMode('ok');
+          });
+
+          await test('缺少 Key：停止翻译并在胶囊上提示', async () => {
+            window.__testMode('nokey');
+            await send({ type: 'itds:translate' });
+            await waitForState((s) => Boolean(s.error) && !s.running);
+            equal(translationCount(), 0, '失败时不应插入译文');
+            assert(pill().textContent.includes('没有 Key'), `胶囊文案：${pill().textContent}`);
+            await send({ type: 'itds:restore' });
+            window.__testMode('ok');
+          });
+
+          await test('页面内 Alt+A 切换整页翻译，双击只触发一次', async () => {
+            window.__testMode('ok');
+            await send({ type: 'itds:restore' });
+            await sleep(300);
+
+            document.dispatchEvent(
+              new KeyboardEvent('keydown', { code: 'KeyA', altKey: true, bubbles: true }),
+            );
+            const state = await waitForState((s) => !s.running && s.total > 0);
+            assert(state.active, 'Alt+A 没有启动翻译');
+            equal(
+              document.querySelectorAll('#fixture .itds-translation').length,
+              5,
+              '正文译文数量',
+            );
+
+            await sleep(300);
+            document.dispatchEvent(
+              new KeyboardEvent('keydown', { code: 'KeyA', altKey: true, bubbles: true }),
+            );
+            document.dispatchEvent(
+              new KeyboardEvent('keydown', { code: 'KeyA', altKey: true, bubbles: true }),
+            );
+            await sleep(150);
+            const after = await send({ type: 'itds:get-state' });
+            assert(!after.active, '连续两次 Alt+A 应只还原一次');
+          });
+
+          await test('动态内容：短新增段落与 textContent 流式更新都能补翻', async () => {
+            window.__testMode('ok');
+            await send({ type: 'itds:translate' });
+            await waitForState((s) => !s.running && s.total > 0);
+            await waitFor(
+              () => document.querySelectorAll('#fixture .itds-translation').length === 5,
+              3000,
+            );
+
+            const p = document.createElement('p');
+            p.id = 'dyn-short';
+            p.textContent = 'Short update.';
+            document.getElementById('fixture').appendChild(p);
+            const shortTranslation = await waitFor(() => p.querySelector('.itds-translation'), 5000);
+            assert(shortTranslation.textContent.includes('Short update.'), '短段落译文内容不对');
+
+            p.textContent =
+              'Streaming text now has changed into a much longer paragraph that should be translated again.';
+            await waitFor(() => {
+              const node = p.querySelector('.itds-translation');
+              return node && node.textContent.includes('Streaming text');
+            }, 5000);
+            equal(p.querySelectorAll('.itds-translation').length, 1, '重译不应产生重复译文');
+            p.remove();
+            await send({ type: 'itds:restore' });
+          });
+
+          await test('部分失败：不设阻断 error，胶囊可重试且只补失败段', async () => {
+            window.__testMode('drop-one');
+            await send({ type: 'itds:translate' });
+            const state = await waitForState((s) => !s.running && s.total > 0);
+            equal(state.failed, 1, '应有 1 段失败');
+            assert(!state.error, `部分失败不应设置 error：${state.error}`);
+            assert(pill().textContent.includes('1 段失败'), `胶囊文案：${pill().textContent}`);
+            const action = pill().querySelector('.itds-action');
+            assert(action && !action.hidden, '胶囊缺少重试入口');
+            equal(action.textContent, '重试', '胶囊重试文案');
+            equal(
+              document.querySelectorAll('#fixture .itds-translation').length,
+              4,
+              '成功段落应保留',
+            );
+
+            window.__testMode('ok');
+            action.click();
+            const after = await waitForState((s) => !s.running && s.failed === 0 && s.total > 0);
+            equal(after.total, 1, '重试只应收集失败的那一段');
+            equal(
+              document.querySelectorAll('#fixture .itds-translation').length,
+              5,
+              '重试后应补齐 5 段',
+            );
+            equal(pill().querySelector('.itds-action').textContent, '还原', '完成后动作应为还原');
+            await send({ type: 'itds:restore' });
+          });
+
+          await test('初始无正文也启动观察：后续新增内容自动补翻', async () => {
+            window.__testMode('ok');
+            await send({ type: 'itds:restore' });
+            const fixture = document.getElementById('fixture');
+            const heading = document.querySelector('h1');
+            const summary = document.getElementById('summary');
+            const previous = fixture.innerHTML;
+            const headingDisplay = heading.style.display;
+            const summaryDisplay = summary.style.display;
+            heading.style.display = 'none';
+            summary.style.display = 'none';
+            fixture.innerHTML = '';
+            await sleep(30);
+
+            await send({ type: 'itds:translate' });
+            const emptyState = await waitForState((s) => !s.running && s.active && s.total === 0);
+            assert(emptyState.active, '没有正文时也应保持监听');
+
+            const late = document.createElement('p');
+            late.id = 'late-content';
+            late.textContent = 'Dynamically loaded paragraph after the initial scan found no text.';
+            fixture.appendChild(late);
+            const node = await waitFor(() => late.querySelector('.itds-translation'), 5000);
+            assert(node.textContent.includes('Dynamically loaded'), '新增正文未自动补翻');
+            late.remove();
+            await send({ type: 'itds:restore' });
+            fixture.innerHTML = previous;
+            heading.style.display = headingDisplay;
+            summary.style.display = summaryDisplay;
+          });
+
+          const passed = results.filter((r) => r.ok).length;
+          const list = document.getElementById('log');
+          for (const result of results) {
+            const item = document.createElement('li');
+            item.className = result.ok ? 'ok' : 'bad';
+            item.textContent = `${result.ok ? 'PASS' : 'FAIL'}  ${result.name}${result.ok ? '' : ` — ${result.error}`}`;
+            list.appendChild(item);
+          }
+          const summary = document.getElementById('summary');
+          summary.textContent = `${passed}/${results.length} passed`;
+          summary.className = passed === results.length ? 'ok' : 'bad';
+          document.title = `${passed === results.length ? 'PASS' : 'FAIL'} ${passed}/${results.length}`;
+        })();
+      })();
+    </script>
+  </body>
+</html>

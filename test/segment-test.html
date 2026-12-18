@@ -1,0 +1,336 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <title>segment.js tests</title>
+    <link rel="stylesheet" href="../content.css" />
+    <style>
+      body {
+        margin: 24px;
+        font: 14px/1.6 -apple-system, "PingFang SC", sans-serif;
+        color: #0f172a;
+        background: #fff;
+      }
+      h1 { font-size: 18px; margin: 0 0 4px; }
+      #summary { margin: 0 0 16px; color: #64748b; font-size: 13px; }
+      ol { padding-left: 20px; margin: 0; }
+      li { margin: 3px 0; font-family: ui-monospace, Menlo, monospace; font-size: 12px; }
+      .ok { color: #0e9f6e; }
+      .bad { color: #b91c1c; }
+      .sandbox { position: absolute; left: -10000px; top: 0; width: 700px; }
+    </style>
+  </head>
+  <body>
+    <h1>segment.js tests</h1>
+    <p id="summary">running…</p>
+    <ol id="list"></ol>
+
+    <div class="sandbox" id="sandbox">
+      <nav><div>Home About Contact links</div></nav>
+      <footer><p>Footer copyright notice text.</p></footer>
+      <article>
+        <h1>An English Heading For Testing</h1>
+        <p id="p-en">The quick brown fox jumps over the lazy dog.</p>
+        <p id="p-zh">这是一段中文内容，不应该被翻译。</p>
+        <p id="p-short">OK</p>
+        <p id="p-number">2024</p>
+        <div id="nest"><p id="p-nest">Nested paragraph text.</p></div>
+        <div id="inline">Hello <b>world</b> again</div>
+        <ul>
+          <li id="li-en">List item text</li>
+        </ul>
+        <table>
+          <tr>
+            <td id="td-en">Cell content here</td>
+          </tr>
+        </table>
+        <pre><code>const x = 1;</code></pre>
+        <p data-itds-done="1">Already done text</p>
+        <div style="display: none"><p id="p-hidden">Hidden English paragraph</p></div>
+      </article>
+    </div>
+
+    <script src="../lib/segment.js"></script>
+    <script>
+      (function () {
+        const results = [];
+        const SEG = window.ITDS;
+
+        function assert(condition, message) {
+          if (!condition) throw new Error(message);
+        }
+        function equal(actual, expected, message) {
+          if (actual !== expected) {
+            throw new Error(`${message}：${JSON.stringify(actual)} !== ${JSON.stringify(expected)}`);
+          }
+        }
+        function test(name, fn) {
+          try {
+            fn();
+            results.push({ name, ok: true });
+          } catch (error) {
+            results.push({ name, ok: false, error: error.message });
+          }
+        }
+
+        const sandbox = document.getElementById('sandbox');
+
+        test('收集正文块：段落 / 标题 / 内联 div / li / td', () => {
+          const blocks = SEG.collectBlocks(sandbox, { targetLang: 'zh-CN' });
+          equal(blocks.length, 6, '块数量');
+          const texts = blocks.map((block) => block.text);
+          assert(texts.includes('The quick brown fox jumps over the lazy dog.'), '缺少英文段落');
+          assert(texts.includes('An English Heading For Testing'), '缺少标题');
+          assert(texts.includes('Hello world again'), '内联文本没有拼好');
+          assert(texts.includes('List item text'), '缺少 li');
+          assert(texts.includes('Cell content here'), '缺少 td');
+          assert(texts.includes('Nested paragraph text.'), '缺少嵌套段落');
+        });
+
+        test('默认跳过页面外壳 nav/footer；translateChrome 开启时才收集', () => {
+          const defaults = SEG.collectBlocks(sandbox, { targetLang: 'zh-CN' }).map((b) => b.text);
+          assert(!defaults.includes('Home About Contact links'), 'nav 应默认跳过');
+          assert(!defaults.includes('Footer copyright notice text.'), 'footer 应默认跳过');
+
+          const all = SEG.collectBlocks(sandbox, {
+            targetLang: 'zh-CN',
+            translateChrome: true,
+          });
+          equal(all.length, 8, '开启外壳翻译后的块数量');
+          const texts = all.map((b) => b.text);
+          assert(texts.includes('Home About Contact links'), '缺少 nav 文本');
+          assert(texts.includes('Footer copyright notice text.'), '缺少 footer 文本');
+        });
+
+        test('跳过 pre / 中文 / 纯数字 / 太短 / 隐藏 / 已翻译', () => {
+          const texts = SEG.collectBlocks(sandbox, { targetLang: 'zh-CN' }).map((b) => b.text);
+          const joined = texts.join('|');
+          assert(!joined.includes('const x = 1'), 'pre 未跳过');
+          assert(!joined.includes('中文内容'), '中文段落未跳过');
+          assert(!joined.includes('2024'), '纯数字未跳过');
+          assert(!joined.includes('OK'), '过短文本未跳过');
+          assert(!joined.includes('Already done'), '已翻译块未跳过');
+          assert(!joined.includes('Hidden English'), '隐藏块未跳过');
+        });
+
+        test('嵌套时只取最内层块', () => {
+          const blocks = SEG.collectBlocks(sandbox, { targetLang: 'zh-CN' });
+          const nested = blocks.find((b) => b.text.startsWith('Nested paragraph'));
+          assert(nested, '找不到嵌套段落');
+          equal(nested.el.id, 'p-nest', '锚点元素');
+          const container = blocks.find((b) => b.el.id === 'nest');
+          assert(!container, '外层 div 被重复收录');
+        });
+
+        test('normalizeText 压缩空白并保留换行', () => {
+          equal(SEG.normalizeText('  a \t\n\n\n b  '), 'a\n\nb', '空白归一');
+          equal(SEG.normalizeText('\u00a0x\u00a0'), 'x', 'nbsp');
+        });
+
+        test('alreadyTranslated 判断目标语言', () => {
+          assert(SEG.alreadyTranslated('这是一段中文内容', 'zh-CN'), '中文应跳过');
+          assert(!SEG.alreadyTranslated('This is English', 'zh-CN'), '英文不应跳过');
+          assert(SEG.alreadyTranslated('This is English text', 'en'), '英文目标应跳过');
+        });
+
+        test('alreadyTranslated 区分简体 / 繁体', () => {
+          assert(!SEG.alreadyTranslated('这是一段简体中文内容', 'zh-TW'), '简体不应被 zh-TW 跳过');
+          assert(SEG.alreadyTranslated('這是一段繁體中文內容', 'zh-TW'), '繁体应被 zh-TW 跳过');
+          assert(!SEG.alreadyTranslated('這是一段繁體中文內容', 'zh-CN'), '繁体不应被 zh-CN 跳过');
+          assert(SEG.alreadyTranslated('这是一段简体中文内容', 'zh-CN'), '简体应被 zh-CN 跳过');
+        });
+
+        test('alreadyTranslated 不把日文当中文', () => {
+          assert(!SEG.alreadyTranslated('これは日本語の文章です', 'zh-CN'), '日文不应被 zh-CN 跳过');
+          assert(!SEG.alreadyTranslated('これは日本語の文章です', 'zh-TW'), '日文不应被 zh-TW 跳过');
+        });
+
+        test('alreadyTranslated 不把繁简共用字当简体证据', () => {
+          assert(!SEG.alreadyTranslated('後來他走了 5 公里', 'zh-CN'), '繁体不应被 zh-CN 跳过');
+          assert(SEG.alreadyTranslated('後來他走了 5 公里', 'zh-TW'), '繁体应被 zh-TW 跳过');
+        });
+
+        test('alreadyTranslated 繁简：没有差异字不等于已是目标字形', () => {
+          assert(!SEG.alreadyTranslated('人工智能改变世界', 'zh-TW'), '简体句应重译');
+          assert(!SEG.alreadyTranslated('我们的产品支持多种语言', 'zh-TW'), '简体句应重译');
+          assert(SEG.alreadyTranslated('人工智能改變世界', 'zh-TW'), '繁体句应跳过');
+          assert(SEG.alreadyTranslated('人工智能改变世界', 'zh-CN'), '简体句应跳过');
+          assert(!SEG.alreadyTranslated('人工智能改變世界', 'zh-CN'), '繁体句应重译');
+          assert(
+            !SEG.alreadyTranslated('這是一個繁體中文段落，但這段话说得很清楚。', 'zh-CN'),
+            '简繁混合应重译',
+          );
+          assert(SEG.alreadyTranslated('人工智能', 'zh-TW'), '全是共用字时按比例判断');
+        });
+
+        test('collectBlocks 不丢弃非拉丁/非 CJK 字母文字', () => {
+          const host = document.createElement('div');
+          host.innerHTML =
+            '<p id="ru">Привет, как дела? Это тест перевода.</p>' +
+            '<p id="ar">مرحبا بالعالم، هذه فقرة تجريبية للترجمة.</p>' +
+            '<p id="el">Γειά σου κόσμε, αυτή είναι μια δοκιμή.</p>' +
+            '<p id="th">สวัสดีชาวโลก นี่คือข้อความทดสอบ</p>';
+          document.body.appendChild(host);
+          const ids = SEG.collectBlocks(host, { targetLang: 'zh-CN' }).map((b) => b.el.id);
+          for (const id of ['ru', 'ar', 'el', 'th']) assert(ids.includes(id), `${id} 未收集`);
+          host.remove();
+        });
+
+        test('可见性：display:contents 仍收集；visibility:hidden 与裁剪文本跳过', () => {
+          const host = document.createElement('div');
+          host.innerHTML =
+            '<p id="dc"><span style="display:contents">English text inside a display contents span.</span></p>' +
+            '<p id="vis"><span style="visibility:hidden">Visibility hidden English text.</span></p>' +
+            '<p id="clip"><span style="position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)">Clipped English text.</span></p>';
+          document.body.appendChild(host);
+          const ids = SEG.collectBlocks(host, { targetLang: 'zh-CN' }).map((b) => b.el.id);
+          assert(ids.includes('dc'), 'display:contents 的文字被漏掉');
+          assert(!ids.includes('vis'), 'visibility:hidden 应该跳过');
+          assert(!ids.includes('clip'), 'clip 视觉隐藏应该跳过');
+          host.remove();
+        });
+
+        test('collectBlocks 能收集 scope 自身', () => {
+          const p = document.createElement('p');
+          p.textContent = 'Scope root paragraph text.';
+          document.body.appendChild(p);
+          const blocks = SEG.collectBlocks(p, { targetLang: 'zh-CN' });
+          equal(blocks.length, 1, '只应收集自身');
+          equal(blocks[0].el, p, '锚点应是 scope 自身');
+          p.remove();
+        });
+
+        test('flex 父容器 + flex 子块：译文不变成父级新列', () => {
+          const parent = document.createElement('div');
+          parent.style.display = 'flex';
+          const child = document.createElement('div');
+          child.style.display = 'flex';
+          child.textContent = 'Flex child text.';
+          parent.appendChild(child);
+          document.body.appendChild(parent);
+
+          const node = SEG.mountTranslation(child, 'Flex 子块译文。');
+          equal(node.parentElement, child, '译文应在子块内部');
+          equal(node.style.flexBasis, '100%', '译文应占满整行');
+          parent.remove();
+        });
+
+        test('块自身是 flex 时译文插到后面，不变成新列', () => {
+          const flexBlock = document.createElement('div');
+          flexBlock.style.display = 'flex';
+          flexBlock.textContent = 'Flex block text.';
+          document.body.appendChild(flexBlock);
+
+          const node = SEG.mountTranslation(flexBlock, 'Flex 块译文。');
+          equal(node.previousElementSibling, flexBlock, '译文应插在 flex 块后面');
+          flexBlock.remove();
+        });
+
+        test('重复挂载同一个块只会更新同一条译文', () => {
+          const host = document.createElement('div');
+          host.innerHTML = '<p id="rp">Repeat mount text.</p>';
+          document.body.appendChild(host);
+          const block = host.querySelector('#rp');
+
+          const first = SEG.mountTranslation(block, '第一条。');
+          const second = SEG.mountTranslation(block, '第二条。');
+          equal(first, second, '应复用同一个节点');
+          equal(first.textContent, '第二条。', '应更新内容');
+          equal(host.querySelectorAll('.itds-translation').length, 1, '不应产生两条');
+          host.remove();
+        });
+
+        test('flex 块作为兄弟节点插入时补上 RTL 缩进', () => {
+          const host = document.createElement('div');
+          host.innerHTML =
+            '<div id="rtl" dir="rtl" style="display:flex;margin-right:20px;padding-right:10px">RTL flex block text.</div>';
+          document.body.appendChild(host);
+          const block = host.querySelector('#rtl');
+          const node = SEG.mountTranslation(block, 'RTL 译文。');
+          equal(node.style.marginRight, '30px', '右侧缩进');
+          equal(node.style.marginLeft, '', '左侧不应有缩进');
+          host.remove();
+        });
+
+        test('flex 容器里译文塞进原文块内部，避免变成新列', () => {
+          const flex = document.createElement('div');
+          flex.style.display = 'flex';
+          flex.innerHTML = '<p id="fp">Flex paragraph text.</p>';
+          document.body.appendChild(flex);
+
+          const p = flex.querySelector('#fp');
+          const node = SEG.mountTranslation(p, 'Flex 译文。');
+          equal(node.parentElement, p, '译文应在 p 内部');
+          equal(node.tagName, 'SPAN', 'p 内部用 span 保持合法');
+          flex.remove();
+        });
+
+        test('导航短文本的译文放进链接内部，避免被块级 a 挤到下一行', () => {
+          const host = document.createElement('div');
+          host.innerHTML = '<nav><ul><li id="ni"><a id="na" href="#">About</a></li></ul></nav>';
+          document.body.appendChild(host);
+          const li = host.querySelector('#ni');
+          const node = SEG.mountTranslation(li, '关于', { sourceText: 'About' });
+          equal(node.parentElement.id, 'na', '译文应进入链接');
+          assert(node.classList.contains('itds-inline'), '应使用 inline 样式');
+          assert(node.classList.contains('itds-translation'), '应带译文类');
+          host.remove();
+        });
+
+        test('makeBatches 按段数与字符数切批', () => {
+          const items = Array.from({ length: 5 }, (_, i) => ({ id: i, text: 'x'.repeat(400) }));
+          const batches = SEG.makeBatches(items, { maxSegments: 2, maxChars: 1000 });
+          equal(batches.length, 3, '批数');
+          equal(batches.map((b) => b.length).join(','), '2,2,1', '每批段数');
+
+          const long = [
+            { id: 0, text: 'x'.repeat(600) },
+            { id: 1, text: 'x'.repeat(600) },
+          ];
+          const split = SEG.makeBatches(long, { maxSegments: 8, maxChars: 1000 });
+          equal(split.length, 2, '超长段各占一批');
+        });
+
+        test('段落和 li 的译文都进入原块内部', () => {
+          const host = document.createElement('div');
+          host.innerHTML = '<p id="mp">Paragraph to translate.</p><ul><li id="ml">List item to translate.</li></ul>';
+          document.body.appendChild(host);
+
+          const p = host.querySelector('#mp');
+          const pNode = SEG.mountTranslation(p, '段落译文。');
+          assert(pNode, '段落译文未创建');
+          equal(pNode.parentElement, p, '译文应在段落内部');
+          equal(p.nextElementSibling, host.querySelector('ul'), '段落后面不应多出兄弟节点');
+          equal(pNode.textContent, '段落译文。', '译文内容');
+          assert(p.hasAttribute('data-itds-done'), '段落没有标记完成');
+
+          const li = host.querySelector('#ml');
+          const liNode = SEG.mountTranslation(li, '列表译文。');
+          assert(liNode, '列表译文未创建');
+          equal(li.lastElementChild, liNode, 'li 译文应追加在内部');
+
+          const remaining = SEG.collectBlocks(host, { targetLang: 'zh-CN' });
+          equal(remaining.length, 0, '已翻译的块不会被再次收集');
+
+          SEG.removeTranslations(host);
+          equal(host.querySelectorAll('.itds-translation').length, 0, '译文未清理');
+          equal(host.querySelectorAll('[data-itds-done]').length, 0, '完成标记未清理');
+          host.remove();
+        });
+
+        const passed = results.filter((r) => r.ok).length;
+        const list = document.getElementById('list');
+        for (const result of results) {
+          const item = document.createElement('li');
+          item.className = result.ok ? 'ok' : 'bad';
+          item.textContent = `${result.ok ? 'PASS' : 'FAIL'}  ${result.name}${result.ok ? '' : ` — ${result.error}`}`;
+          list.appendChild(item);
+        }
+        const summary = document.getElementById('summary');
+        summary.textContent = `${passed}/${results.length} passed`;
+        summary.className = passed === results.length ? 'ok' : 'bad';
+        document.title = `${passed === results.length ? 'PASS' : 'FAIL'} ${passed}/${results.length}`;
+      })();
+    </script>
+  </body>
+</html>

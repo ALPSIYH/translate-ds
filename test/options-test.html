@@ -1,0 +1,196 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <title>options.js tests</title>
+    <link rel="stylesheet" href="../ui.css" />
+    <link rel="stylesheet" href="../options.css" />
+    <style>
+      #report-wrap {
+        padding: 16px 24px;
+        border-bottom: 1px solid #e2e8f0;
+        background: #ffffff;
+        font: 12px/1.6 ui-monospace, Menlo, monospace;
+      }
+      #report { margin: 0; padding-left: 16px; }
+      .ok { color: #0e9f6e; }
+      .bad { color: #b91c1c; }
+    </style>
+  </head>
+  <body>
+    <div id="report-wrap">
+      <p id="report-summary">running…</p>
+      <ol id="report"></ol>
+    </div>
+
+    <script type="module">
+      const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+      const waitFor = async (fn, timeout = 2000) => {
+        const started = Date.now();
+        while (Date.now() - started < timeout) {
+          const value = fn();
+          if (value) return value;
+          await sleep(20);
+        }
+        throw new Error('等待超时');
+      };
+
+      const results = [];
+      async function test(name, fn) {
+        try {
+          await fn();
+          results.push({ name, ok: true });
+        } catch (error) {
+          results.push({ name, ok: false, error: error.message });
+        }
+      }
+
+      const html = await (await fetch('../options.html')).text();
+      const doc = new DOMParser().parseFromString(html, 'text/html');
+      doc.querySelectorAll('script').forEach((node) => node.remove());
+      document.body.insertAdjacentHTML('beforeend', doc.body.innerHTML);
+
+      const store = {
+        settings: {
+          apiKey: '',
+          baseUrl: 'https://api.deepseek.com',
+          model: 'deepseek-flash',
+          targetLang: 'zh-CN',
+          temperature: 1.3,
+          batchSegments: 8,
+          batchChars: 1800,
+          concurrency: 3,
+          accent: '#3f5efb',
+          fontSize: 0.95,
+          autoTranslate: false,
+        },
+      };
+      const calls = { request: [], testMessages: [] };
+
+      window.chrome = {
+        runtime: {
+          id: 'test-extension',
+          async sendMessage(message) {
+            if (message.type === 'itds:test-connection') {
+              calls.testMessages.push(message);
+              await sleep(5);
+              return { translation: '你好，世界。', ms: 12, model: message.settings.model };
+            }
+            return { ok: true };
+          },
+        },
+        storage: {
+          local: {
+            async get() {
+              return { settings: store.settings };
+            },
+            async set(values) {
+              store.settings = values.settings;
+            },
+          },
+        },
+        permissions: {
+          async contains() {
+            return true;
+          },
+          async request({ origins }) {
+            calls.request.push(origins);
+            return true;
+          },
+        },
+      };
+
+      try {
+        await import('../options.js');
+      } catch (error) {
+        results.push({ name: 'options.js 加载', ok: false, error: error.message });
+      }
+
+      const $ = (id) => document.getElementById(id);
+
+      await test('初始化：语言下拉、模型与默认值', async () => {
+        await waitFor(() => $('target-lang').options.length === 5);
+        if ($('model').value !== 'deepseek-flash') throw new Error($('model').value);
+        if ($('base-url').value !== 'https://api.deepseek.com') throw new Error($('base-url').value);
+        if ($('target-lang').value !== 'zh-CN') throw new Error($('target-lang').value);
+        if ($('temperature').value !== '1.3') throw new Error($('temperature').value);
+        if ($('batch-segments').value !== '8') throw new Error($('batch-segments').value);
+      });
+
+      await test('清除缓存：图标与标签保留，状态自动复位', async () => {
+        const button = $('clear-cache');
+        const label = $('clear-cache-label');
+        if (!button.querySelector('svg') || !label) throw new Error('清除缓存按钮缺少图标或标签');
+        button.click();
+        await waitFor(() => label.textContent === '已清除');
+        if (!button.querySelector('svg')) throw new Error('清除缓存后图标被移除');
+        await waitFor(() => label.textContent === '清除缓存', 3000);
+        if (!button.querySelector('svg')) throw new Error('状态回退后图标未保留');
+      });
+
+      await test('自定义域名保存：先申请权限再写入', async () => {
+        $('api-key').value = 'example-only';
+        $('base-url').value = 'https://api.example.com/v1/';
+        $('model').value = 'deepseek-flash';
+        $('save').click();
+        await waitFor(() => $('save-status').textContent === '已保存');
+        const origins = calls.request.at(-1);
+        if (!origins || origins[0] !== 'https://api.example.com/*') {
+          throw new Error(JSON.stringify(origins));
+        }
+        if (store.settings.baseUrl !== 'https://api.example.com/v1/') {
+          throw new Error(store.settings.baseUrl);
+        }
+        if (store.settings.apiKey !== 'example-only') throw new Error(store.settings.apiKey);
+      });
+
+      await test('自定义模型：切到自定义后可保存任意 ID', async () => {
+        $('model').value = '__custom';
+        $('model').dispatchEvent(new Event('change', { bubbles: true }));
+        if ($('model-custom').hidden) throw new Error('自定义输入框未显示');
+        $('model-custom').value = 'my-own-model';
+        $('save').click();
+        await waitFor(() => store.settings.model === 'my-own-model');
+        if ($('model').value !== '__custom') throw new Error('保存后没有保持自定义选项');
+      });
+
+      await test('测试连接：显示耗时与示例译文', async () => {
+        $('test-connection').click();
+        await waitFor(() => $('test-result').textContent.includes('连接正常'));
+        if (!$('test-result').textContent.includes('12ms')) throw new Error($('test-result').textContent);
+        if (!$('test-result').className.includes('is-ok')) throw new Error('状态颜色不对');
+        if (!calls.testMessages.length) throw new Error('没有发测试请求');
+      });
+
+      await test('Base URL 不合法时给出错误、不写存储', async () => {
+        $('base-url').value = 'not a url';
+        $('save').click();
+        await waitFor(() => $('save-status').className.includes('is-error'));
+        if (!/Base URL/.test($('save-status').textContent)) throw new Error($('save-status').textContent);
+        if (store.settings.baseUrl !== 'https://api.example.com/v1/') {
+          throw new Error('非法地址被写入了存储');
+        }
+      });
+
+      await test('显示 API Key 与字号实时反馈', async () => {
+        $('toggle-key').click();
+        if ($('api-key').type !== 'text') throw new Error($('api-key').type);
+        if ($('toggle-key').textContent !== '隐藏') throw new Error($('toggle-key').textContent);
+        $('font-size').value = '1.1';
+        $('font-size').dispatchEvent(new Event('input', { bubbles: true }));
+        if ($('font-size-value').textContent !== '1.10×') throw new Error($('font-size-value').textContent);
+      });
+
+      const passed = results.filter((r) => r.ok).length;
+      const list = $('report');
+      for (const result of results) {
+        const item = document.createElement('li');
+        item.className = result.ok ? 'ok' : 'bad';
+        item.textContent = `${result.ok ? 'PASS' : 'FAIL'}  ${result.name}${result.ok ? '' : ` — ${result.error}`}`;
+        list.appendChild(item);
+      }
+      $('report-summary').textContent = `${passed}/${results.length} passed`;
+      document.title = `${passed === results.length ? 'PASS' : 'FAIL'} ${passed}/${results.length}`;
+    </script>
+  </body>
+</html>

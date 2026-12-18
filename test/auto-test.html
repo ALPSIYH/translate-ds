@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>auto translate test</title>
+    <link rel="stylesheet" href="../content.css" />
+    <style>
+      body { margin: 24px; font: 14px/1.6 -apple-system, sans-serif; }
+      #fixture p { margin: 8px 0; }
+    </style>
+  </head>
+  <body>
+    <div id="fixture">
+      <p>The first paragraph should be translated automatically.</p>
+      <p>The second paragraph should be translated automatically too.</p>
+      <p>And this third paragraph as well.</p>
+    </div>
+    <pre id="report">running…</pre>
+
+    <script>
+      window.__sent = [];
+      window.chrome = {
+        runtime: {
+          id: 'test-auto',
+          sendMessage: async (message) => {
+            window.__sent.push(message);
+            if (message.type === 'itds:content-settings') {
+              return {
+                targetLang: 'zh-CN',
+                accent: '#3f5efb',
+                fontSize: 0.95,
+                batchSegments: 8,
+                batchChars: 1800,
+                concurrency: 3,
+                autoTranslate: true,
+              };
+            }
+            if (message.type === 'itds:translate-batch') {
+              const translations = {};
+              for (const segment of message.segments) {
+                translations[segment.id] = `译:${segment.text}`;
+              }
+              return { translations };
+            }
+            if (message.type === 'itds:page-state') return { ok: true };
+            return { ok: true };
+          },
+          onMessage: { addListener() {} },
+        },
+      };
+    </script>
+    <script src="../lib/segment.js"></script>
+    <script src="../content.js"></script>
+    <script>
+      setTimeout(() => {
+        const count = document.querySelectorAll('#fixture .itds-translation').length;
+        const report = document.getElementById('report');
+        report.textContent = count === 3 ? 'PASS auto translate 3/3' : `FAIL auto translate ${count}/3`;
+        report.style.color = count === 3 ? '#047857' : '#b91c1c';
+        document.title = count === 3 ? 'PASS 3/3' : `FAIL ${count}/3`;
+      }, 1800);
+    </script>
+  </body>
+</html>

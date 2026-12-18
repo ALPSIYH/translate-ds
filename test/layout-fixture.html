@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <title>布局边界测试</title>
+    <link rel="stylesheet" href="../content.css" />
+    <style>
+      body { font: 15px/1.7 -apple-system, "PingFang SC", sans-serif; color: #1a2433; padding: 32px; }
+      h1 { font-size: 18px; margin: 0 0 24px; }
+      section { margin-bottom: 28px; }
+      .label { font: 12px/1.4 ui-monospace, Menlo, monospace; color: #5f6f85; margin-bottom: 6px; }
+      .flex { display: flex; gap: 24px; padding: 16px; border: 1px solid #e2e8f0; }
+      .flex > p { flex: 1 1 0; }
+      .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 24px; padding: 16px; border: 1px solid #e2e8f0; }
+      .pad { padding: 16px; border: 1px solid #e2e8f0; }
+      .indent p { margin-left: 28px; padding-left: 12px; border-left: 3px solid #e2e8f0; }
+      blockquote { margin: 0; padding-left: 18px; border-left: 3px solid #cbd5e1; color: #5f6f85; }
+    </style>
+  </head>
+  <body>
+    <h1>译文布局边界</h1>
+
+    <section>
+      <p class="label">1. p 直接放在 flex 容器里</p>
+      <div class="flex">
+        <p>This paragraph sits directly inside a flex container and should get its translation underneath, not beside it.</p>
+      </div>
+    </section>
+
+    <section>
+      <p class="label">2. p 直接放在 grid 容器里</p>
+      <div class="grid">
+        <p>This paragraph sits directly inside a grid container and should keep its translation in the same cell.</p>
+      </div>
+    </section>
+
+    <section>
+      <p class="label">3. 带 padding 的容器（译文应和原文同左边界）</p>
+      <div class="pad">
+        <p>This paragraph lives inside a padded card, so the translation should start at the same left edge as this text.</p>
+      </div>
+    </section>
+
+    <section class="indent">
+      <p class="label">4. 段落自身有 margin + padding</p>
+      <p>This paragraph has its own left margin and padding, so the translation needs to follow that inset.</p>
+    </section>
+
+    <section>
+      <p class="label">5. 引用块</p>
+      <blockquote>A quoted sentence that is indented, so its translation should follow the same indent.</blockquote>
+    </section>
+
+    <script src="../lib/segment.js"></script>
+    <script>
+      const blocks = window.ITDS.collectBlocks(document.body, { targetLang: 'zh-CN' });
+      let n = 0;
+      for (const block of blocks) {
+        n += 1;
+        window.ITDS.mountTranslation(block.el, `这是第 ${n} 段译文，用来检查左边界、宽度和换行是否跟原文对齐。`);
+      }
+    </script>
+  </body>
+</html>
